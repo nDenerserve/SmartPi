@@ -118,15 +118,19 @@ func main() {
 
 	router.HandleFunc("/api/v1/signup", signup).Methods("POST")
 	router.HandleFunc("/api/v1/login", controller.Login(smartpiConfig)).Methods("POST")
-	// router.HandleFunc("/api/v1/smartpiac/livedata/{phaseId}/{valueId}", serverutils.CheckConfigForPasswordMiddleWare(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig))
-	router.HandleFunc("/api/all/all/now", controller.SmartPiLiveValues(smartpiConfig)).Methods("GET") // for e.manager compatibility
-	router.HandleFunc("/api/v1/smartpiac/livepower", controller.SmartPiLivePower(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/livedata", controller.SmartPiLiveValues(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/livedata/{format}", controller.SmartPiLiveValues(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/livedata/{phaseId}/{valueId}", controller.SmartPiLiveValues(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/livedata/{phaseId}/{valueId}/{format}", controller.SmartPiLiveValues(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/livedata/value/{valueId}", controller.SmartPiLiveValues(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/livedata/value/{valueId}/{format}", controller.SmartPiLiveValues(smartpiConfig)).Methods("GET")
+	// first login with a password that must be changed (Login answers 403
+	// with passwordChangeRequired): sets the new password, returns a token
+	router.HandleFunc("/api/v1/login/initialpassword", controller.InitialPassword(smartpiConfig)).Methods("POST")
+	// Measured values: open by default, login/values:read token required
+	// when "secure_values" is on (see serverutils.RequireLoginIfSecure).
+	router.HandleFunc("/api/all/all/now", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET") // for e.manager compatibility
+	router.HandleFunc("/api/v1/smartpiac/livepower", serverutils.RequireLoginIfSecure(controller.SmartPiLivePower(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/livedata", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/livedata/{format}", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/livedata/{phaseId}/{valueId}", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/livedata/{phaseId}/{valueId}/{format}", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/livedata/value/{valueId}", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/livedata/value/{valueId}/{format}", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
 	// Network settings and config:write are gated to the smartpiadmin group
 	// for session (human) logins, on top of the existing scope check - see
 	// RequireAdminGroup. config:read stays open to any authenticated
@@ -158,24 +162,24 @@ func main() {
 	router.HandleFunc("/api/v1/users", serverutils.RequireAdminGroup(serverutils.RequireSessionToken(controller.ListUsers(), smartpiConfig), smartpiConfig)).Methods("GET")
 	router.HandleFunc("/api/v1/users", serverutils.RequireAdminGroup(serverutils.RequireSessionToken(controller.CreateUser(), smartpiConfig), smartpiConfig)).Methods("POST")
 	router.HandleFunc("/api/v1/users/{username}/password", serverutils.RequireAdminGroup(serverutils.RequireSessionToken(controller.ChangeUserPassword(), smartpiConfig), smartpiConfig)).Methods("POST")
-	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}", controller.SmartPiProgressdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/starttime/{starttime}/stoptime/{stoptime}", controller.SmartPiProgressdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/starttime/{starttime}", controller.SmartPiProgressdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/aggregate/{aggregate}", controller.SmartPiProgressdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/aggregate/{aggregate}/starttime/{starttime}/stoptime/{stoptime}", controller.SmartPiProgressdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/aggregate/{aggregate}/starttime/{starttime}", controller.SmartPiProgressdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/barchart/value/{value}", controller.SmartPiChartdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/barchart/value/{value}/aggregate/{aggregate}", controller.SmartPiChartdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/barchart/value/{value}/aggregate/{aggregate}/starttime/{starttime}", controller.SmartPiChartdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/barchart/value/{value}/aggregate/{aggregate}/starttime/{starttime}/stoptime/{stoptime}", controller.SmartPiChartdata(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/csvexport", controller.SmartPiCsvExport(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/csvexport/range/{range}", controller.SmartPiCsvExport(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/csvexport/range/{range}/aggregate/{aggregate}", controller.SmartPiCsvExport(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/csvexport/start/{start}", controller.SmartPiCsvExport(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/csvexport/start/{start}/aggregate/{aggregate}", controller.SmartPiCsvExport(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/csvexport/start/{start}/stop/{stop}", controller.SmartPiCsvExport(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/csvexport/start/{start}/stop/{stop}/aggregate/{aggregate}", controller.SmartPiCsvExport(smartpiConfig)).Methods("GET")
-	router.HandleFunc("/api/v1/smartpiac/livedata/value/{valueId}/{format}", controller.SmartPiLiveValues(smartpiConfig)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}", serverutils.RequireLoginIfSecure(controller.SmartPiProgressdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/starttime/{starttime}/stoptime/{stoptime}", serverutils.RequireLoginIfSecure(controller.SmartPiProgressdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/starttime/{starttime}", serverutils.RequireLoginIfSecure(controller.SmartPiProgressdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/aggregate/{aggregate}", serverutils.RequireLoginIfSecure(controller.SmartPiProgressdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/aggregate/{aggregate}/starttime/{starttime}/stoptime/{stoptime}", serverutils.RequireLoginIfSecure(controller.SmartPiProgressdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/progressdata/value/{value}/aggregate/{aggregate}/starttime/{starttime}", serverutils.RequireLoginIfSecure(controller.SmartPiProgressdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/barchart/value/{value}", serverutils.RequireLoginIfSecure(controller.SmartPiChartdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/barchart/value/{value}/aggregate/{aggregate}", serverutils.RequireLoginIfSecure(controller.SmartPiChartdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/barchart/value/{value}/aggregate/{aggregate}/starttime/{starttime}", serverutils.RequireLoginIfSecure(controller.SmartPiChartdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/barchart/value/{value}/aggregate/{aggregate}/starttime/{starttime}/stoptime/{stoptime}", serverutils.RequireLoginIfSecure(controller.SmartPiChartdata(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/csvexport", serverutils.RequireLoginIfSecure(controller.SmartPiCsvExport(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/csvexport/range/{range}", serverutils.RequireLoginIfSecure(controller.SmartPiCsvExport(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/csvexport/range/{range}/aggregate/{aggregate}", serverutils.RequireLoginIfSecure(controller.SmartPiCsvExport(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/csvexport/start/{start}", serverutils.RequireLoginIfSecure(controller.SmartPiCsvExport(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/csvexport/start/{start}/aggregate/{aggregate}", serverutils.RequireLoginIfSecure(controller.SmartPiCsvExport(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/csvexport/start/{start}/stop/{stop}", serverutils.RequireLoginIfSecure(controller.SmartPiCsvExport(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/csvexport/start/{start}/stop/{stop}/aggregate/{aggregate}", serverutils.RequireLoginIfSecure(controller.SmartPiCsvExport(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
+	router.HandleFunc("/api/v1/smartpiac/livedata/value/{valueId}/{format}", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
 	router.HandleFunc("/api/v1/module/digitalout/{address}/{port}", serverutils.TokenVerifyMiddleWare(modulesController.SetDigitalout(moduleConfig, smartpiConfig), smartpiConfig, deviceTokens, devicetoken.ScopeDigitalOut)).Methods("PUT")
 	router.HandleFunc("/api/v1/module/digitalout/{address}", serverutils.TokenVerifyMiddleWare(modulesController.ReadDigitalout(moduleConfig, smartpiConfig), smartpiConfig, deviceTokens, devicetoken.ScopeDigitalOut)).Methods("GET")
 
@@ -252,8 +256,9 @@ func main() {
 //
 // Username and password are read from stdin as two newline-terminated
 // lines, never argv, so they don't show up in `ps`. Returns 0 for a valid
-// password, 1 otherwise; nothing is printed, since a caller only checks the
-// exit code.
+// password, 3 for a correct password that has to be changed first (see
+// linuxtoolsRepository.PasswordChangeRequired), 1 otherwise; nothing is
+// printed, since a caller only checks the exit code.
 func runPamCheck() int {
 	reader := bufio.NewReader(os.Stdin)
 
@@ -266,10 +271,13 @@ func runPamCheck() int {
 		return 1
 	}
 
-	if linuxtoolsRepository.CheckPassword(strings.TrimSuffix(username, "\n"), strings.TrimSuffix(password, "\n")) {
-		return 0
+	switch linuxtoolsRepository.CheckPasswordState(strings.TrimSuffix(username, "\n"), strings.TrimSuffix(password, "\n")) {
+	case linuxtoolsRepository.PasswordValid:
+		return linuxtoolsRepository.PamCheckExitValid
+	case linuxtoolsRepository.PasswordChangeRequired:
+		return linuxtoolsRepository.PamCheckExitChangeRequired
 	}
-	return 1
+	return linuxtoolsRepository.PamCheckExitInvalid
 }
 
 func IndexHandler(entrypoint string) func(w http.ResponseWriter, r *http.Request) {

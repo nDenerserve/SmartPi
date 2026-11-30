@@ -50,6 +50,17 @@ func (c Controller) Login(conf *config.SmartPiConfig) http.HandlerFunc {
 
 		user, err := userRepo.ReadUser(credentials.Username, credentials.Password, user)
 
+		if err == userRepository.ErrPasswordChangeRequired {
+			// correct password, but the account's password has to be
+			// changed first (e.g. the image's default password): the GUI
+			// asks for a new one and sends it to InitialPassword
+			w.WriteHeader(http.StatusForbidden)
+			serverutils.ResponseJSON(w, passwordChangeRequiredResponse{
+				Message:                err.Error(),
+				PasswordChangeRequired: true,
+			})
+			return
+		}
 		if err != nil {
 			error.Message = err.Error()
 			serverutils.RespondWithError(w, http.StatusUnauthorized, error)
@@ -71,6 +82,104 @@ func (c Controller) Login(conf *config.SmartPiConfig) http.HandlerFunc {
 		serverutils.ResponseJSON(w, jwt)
 	}
 }
+
+// passwordChangeRequiredResponse is Login's 403 answer for a correct
+// password that has to be changed first.
+type passwordChangeRequiredResponse struct {
+	Message                string `json:"message"`
+	PasswordChangeRequired bool   `json:"passwordChangeRequired"`
+}
+
+// initialPasswordRequest is the body of POST /api/v1/login/initialpassword.
+type initialPasswordRequest struct {
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	NewPassword string `json:"newpassword"`
+}
+
+// InitialPassword sets the new password of an account whose password has
+// to be changed before it may log in (Login answered 403 with
+// passwordChangeRequired), and logs it in: the answer is the same token
+// Login returns. Unauthenticated like Login, so it only works with the
+// account's current password and only while a change is required - an
+// account in normal state changes its password via the settings page.
+// chpasswd records the change date, which clears the "change required"
+// marker for SSH and the console too.
+func (c Controller) InitialPassword(conf *config.SmartPiConfig) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var errorObject models.Error
+
+		var req initialPasswordRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			errorObject.Message = "Malformed request body."
+			serverutils.RespondWithError(w, http.StatusBadRequest, errorObject)
+			return
+		}
+		if req.Username == "" || req.Password == "" {
+			errorObject.Message = "Username or password is missing."
+			serverutils.RespondWithError(w, http.StatusBadRequest, errorObject)
+			return
+		}
+		if len(req.NewPassword) < minInitialPasswordLength {
+			errorObject.Message = "The new password is too short."
+			serverutils.RespondWithError(w, http.StatusBadRequest, errorObject)
+			return
+		}
+		if req.NewPassword == req.Password {
+			errorObject.Message = "The new password must differ from the current one."
+			serverutils.RespondWithError(w, http.StatusBadRequest, errorObject)
+			return
+		}
+		if !linuxtoolsRepository.ValidUsername(req.Username) {
+			errorObject.Message = "User does not exist or password wrong."
+			serverutils.RespondWithError(w, http.StatusUnauthorized, errorObject)
+			return
+		}
+
+		userRepo := userRepository.UserRepository{}
+		switch userRepo.PasswordState(req.Username, req.Password) {
+		case linuxtoolsRepository.PasswordChangeRequired:
+		case linuxtoolsRepository.PasswordValid:
+			errorObject.Message = "No password change required."
+			serverutils.RespondWithError(w, http.StatusConflict, errorObject)
+			return
+		default:
+			errorObject.Message = "User does not exist or password wrong."
+			serverutils.RespondWithError(w, http.StatusUnauthorized, errorObject)
+			return
+		}
+
+		if err := userRepo.ChangePassword(req.Username, req.NewPassword); err != nil {
+			log.Error(err)
+			errorObject.Message = err.Error()
+			serverutils.RespondWithError(w, http.StatusInternalServerError, errorObject)
+			return
+		}
+		log.Infof("initial password of %s changed", req.Username)
+
+		var user models.User
+		user, err := userRepo.ReadUser(req.Username, req.NewPassword, user)
+		if err != nil {
+			errorObject.Message = err.Error()
+			serverutils.RespondWithError(w, http.StatusInternalServerError, errorObject)
+			return
+		}
+		token, err := serverutils.GenerateToken(user, conf)
+		if err != nil {
+			log.Error(err)
+			errorObject.Message = err.Error()
+			serverutils.RespondWithError(w, http.StatusInternalServerError, errorObject)
+			return
+		}
+		var jwt models.JWT
+		jwt.Token = token
+		serverutils.ResponseJSON(w, jwt)
+	}
+}
+
+// minInitialPasswordLength: the password replacing the shipped default
+// password has to be at least this long.
+const minInitialPasswordLength = 8
 
 // minPasswordLength is a deliberately modest floor - just enough to reject
 // an empty or one-character password from the settings "Users" tab, not a

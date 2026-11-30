@@ -86,11 +86,14 @@ const (
 	ScopeConfigWrite = "config:write"
 	ScopeNetwork     = "network"
 	ScopeI2CScan     = "i2c:scan"
+	// ScopeValuesRead: measured values (live data, charts, CSV export) -
+	// only checked while "secure_values" is on, see RequireLoginIfSecure.
+	ScopeValuesRead = "values:read"
 )
 
 // Scopes lists every scope a token can be granted, in the order they should
 // be offered when creating one.
-var Scopes = []string{ScopeDigitalOut, ScopeAnalogOut, ScopeAnalogIn, ScopeConfigRead, ScopeConfigWrite, ScopeNetwork, ScopeI2CScan}
+var Scopes = []string{ScopeValuesRead, ScopeDigitalOut, ScopeAnalogOut, ScopeAnalogIn, ScopeConfigRead, ScopeConfigWrite, ScopeNetwork, ScopeI2CScan}
 
 // ValidScope reports whether scope is one of the known Scopes.
 func ValidScope(scope string) bool {
