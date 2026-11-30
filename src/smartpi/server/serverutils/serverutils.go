@@ -308,14 +308,20 @@ func ResponseJSON(w http.ResponseWriter, data interface{}) {
 	json.NewEncoder(w).Encode(data)
 }
 
-// func CheckConfigForPasswordMiddleWare(next http.HandlerFunc, c *config.SmartPiConfig) http.HandlerFunc {
-
-// 	if c.SecureValues {
-// 		return TokenVerifyMiddleWare(next)
-// 	} else {
-// 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-// 			next.ServeHTTP(w, r)
-// 		})
-// 	}
-
-// }
+// RequireLoginIfSecure protects the measured values (live data, charts,
+// CSV export) when "secure_values" is on in /etc/smartpi (settings
+// "Security / Users"): then a session token or a device token with the
+// values:read scope is needed, exactly as TokenVerifyMiddleWare checks it.
+// Off (the default), the values stay open as before, for local displays,
+// e.manager and similar clients without a token. conf is read per request,
+// so switching the setting takes effect without a restart.
+func RequireLoginIfSecure(next http.HandlerFunc, conf *config.SmartPiConfig, tokens *devicetoken.Store) http.HandlerFunc {
+	protected := TokenVerifyMiddleWare(next, conf, tokens, devicetoken.ScopeValuesRead)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !conf.SecureValues {
+			next.ServeHTTP(w, r)
+			return
+		}
+		protected.ServeHTTP(w, r)
+	})
+}

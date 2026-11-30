@@ -208,14 +208,46 @@ const smartpiServerPath = rootcall.ServerPath
 // them would shift the lines and check a different account than the one
 // the caller passed - both are rejected.
 func ValidateUser(username string, password string) bool {
+	return CheckUser(username, password) == PasswordValid
+}
+
+// PasswordState is the result of a login password check.
+type PasswordState int
+
+const (
+	// PasswordInvalid: unknown account, wrong password or a locked/expired
+	// account.
+	PasswordInvalid PasswordState = iota
+	// PasswordValid: the password is correct and the account may log in.
+	PasswordValid
+	// PasswordChangeRequired: the password is correct, but it has to be
+	// changed before the account may log in - the state "chage -d 0" puts
+	// an account in (see passwordChangeForced). The image ships with this
+	// set for the default account, so every device gets its own password
+	// on first use.
+	PasswordChangeRequired
+)
+
+// Exit codes of "smartpiserver --pam-check" (runPamCheck in
+// smartpi/server/server.go); any other code means PasswordInvalid.
+const (
+	PamCheckExitValid          = 0
+	PamCheckExitInvalid        = 1
+	PamCheckExitChangeRequired = 3
+)
+
+// CheckUser is ValidateUser with the three-way result: it also tells a
+// correct password that must be changed first (PasswordChangeRequired)
+// apart from a wrong one.
+func CheckUser(username string, password string) PasswordState {
 	if !ValidUsername(username) || strings.ContainsAny(password, "\r\n") {
-		return false
+		return PasswordInvalid
 	}
 	cmd := exec.Command("sudo", smartpiServerPath, "--pam-check")
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return false
+		return PasswordInvalid
 	}
 
 	go func() {
@@ -223,14 +255,64 @@ func ValidateUser(username string, password string) bool {
 		io.WriteString(stdin, username+"\n"+password+"\n")
 	}()
 
-	return cmd.Run() == nil
+	err = cmd.Run()
+	if err == nil {
+		return PasswordValid
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == PamCheckExitChangeRequired {
+		return PasswordChangeRequired
+	}
+	return PasswordInvalid
 }
 
 // CheckPassword runs the actual PAM check in the current process - safe to
 // call only as root (see ValidateUser above for why), which is exactly what
 // runPamCheck in smartpi/server/server.go is re-exec'd as via sudo.
 func CheckPassword(username string, password string) bool {
-	return pamAuth("passwd", username, password) == nil
+	return CheckPasswordState(username, password) == PasswordValid
+}
+
+// CheckPasswordState is CheckPassword with the three-way result (see
+// CheckUser). Root only, like CheckPassword.
+func CheckPasswordState(username string, password string) PasswordState {
+	err := pamAuth("passwd", username, password)
+	switch {
+	case err == nil:
+		return PasswordValid
+	case errors.Is(err, errPasswordChangeRequired):
+		return PasswordChangeRequired
+	}
+	return PasswordInvalid
+}
+
+// errPasswordChangeRequired: pamAuth's answer for a correct password of an
+// account whose password has to be changed first.
+var errPasswordChangeRequired = errors.New("password change required")
+
+// shadowPath is a variable so tests can point it at a fixture.
+var shadowPath = "/etc/shadow"
+
+// passwordChangeForced reports whether the account's last password change
+// date in /etc/shadow (field 3) is 0, the marker "chage -d 0" and
+// "passwd -e" set to force a change at the next login. pam_acct_mgmt
+// reports this as PAM_NEW_AUTHTOK_REQD, but the PAM binding in use only
+// returns a (localised) message text, not the status code, so the marker
+// is read directly. Needs root, like the PAM check itself.
+func passwordChangeForced(username string) bool {
+	f, err := os.Open(shadowPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		fields := strings.Split(scanner.Text(), ":")
+		if len(fields) > 2 && fields[0] == username {
+			return fields[2] == "0"
+		}
+	}
+	return false
 }
 
 func pamAuth(serviceName, userName, passwd string) error {
@@ -250,6 +332,11 @@ func pamAuth(serviceName, userName, passwd string) error {
 
 	if err = t.Authenticate(0); err != nil {
 		return err
+	}
+	// only after a successful Authenticate, so the answer never tells
+	// anything about an account to someone without its password
+	if passwordChangeForced(userName) {
+		return errPasswordChangeRequired
 	}
 	if err = t.AcctMgmt(0); err != nil {
 		return err

@@ -21,21 +21,30 @@ func (u UserRepository) ChangePassword(username string, password string) error {
 	return err
 }
 
+// ErrPasswordChangeRequired is ReadUser's error for a correct password that
+// has to be changed before the account may log in (see
+// linuxtoolsRepository.PasswordChangeRequired).
+var ErrPasswordChangeRequired = models.Error{Message: "The password has to be changed before the first login."}
+
+// PasswordState checks username/password without logging in (three-way
+// result, see linuxtoolsRepository.CheckUser).
+func (u UserRepository) PasswordState(username string, password string) linuxtoolsRepository.PasswordState {
+	return linuxtoolsRepository.CheckUser(username, password)
+}
+
 func (u UserRepository) ReadUser(username string, password string, user models.User) (models.User, error) {
 
-	if linuxtoolsRepository.ValidateUser(username, password) {
+	switch linuxtoolsRepository.CheckUser(username, password) {
+	case linuxtoolsRepository.PasswordValid:
 		user.Role = []string{}
 		user.Name = username
 		user.Password = password
 		user.Role, _ = linuxtoolsRepository.GetGroupsFromUser(user.Name)
 		user.Exist = true
 		return user, nil
-	} else {
-		// u.Role = []string{}
-		// u.Name = ""
-		// u.Password = "nopassword"
-		// u.Role = append(u.Role, "nobody")
-		// u.Exist = false
+	case linuxtoolsRepository.PasswordChangeRequired:
+		return user, ErrPasswordChangeRequired
+	default:
 		var errorObject models.Error
 		errorObject.Message = "User does not exist or password wrong."
 		return user, errorObject
