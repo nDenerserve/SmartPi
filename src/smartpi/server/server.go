@@ -123,7 +123,9 @@ func main() {
 	router.HandleFunc("/api/v1/login/initialpassword", controller.InitialPassword(smartpiConfig)).Methods("POST")
 	// Measured values: open by default, login/values:read token required
 	// when "secure_values" is on (see serverutils.RequireLoginIfSecure).
-	router.HandleFunc("/api/all/all/now", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET") // for e.manager compatibility
+	// The e.manager endpoint stays open for the local network even then
+	// (see serverutils.RequireLoginIfSecureExceptLocal).
+	router.HandleFunc("/api/all/all/now", serverutils.RequireLoginIfSecureExceptLocal(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET") // for e.manager compatibility
 	router.HandleFunc("/api/v1/smartpiac/livepower", serverutils.RequireLoginIfSecure(controller.SmartPiLivePower(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
 	router.HandleFunc("/api/v1/smartpiac/livedata", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
 	router.HandleFunc("/api/v1/smartpiac/livedata/{format}", serverutils.RequireLoginIfSecure(controller.SmartPiLiveValues(smartpiConfig), smartpiConfig, deviceTokens)).Methods("GET")
