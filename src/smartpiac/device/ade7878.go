@@ -243,21 +243,21 @@ const ade7878PhaseCalibrationClock = 1.024e6
 // appliedPhaseCalibration holds the xPHCAL values last written per phase.
 var appliedPhaseCalibration = map[models.SmartPiPhase]uint16{}
 
-// ApplyPhaseCalibration writes CalibrationPhase into the xPHCAL registers if
+// ApplyPhaseCalibration writes CalibrationoffsetPhi into the xPHCAL registers if
 // it changed since the last call, so that a reload of /etc/smartpiAC takes
 // effect while measuring. xPHCAL is not part of the write protected DSP RAM
 // and can be written while the DSP runs. Call it from the goroutine that reads
 // the device.
 func ApplyPhaseCalibration(d *i2c.Device, c *config.SmartPiACConfig) {
-	calibrationPhase := c.CalibrationPhase
+	calibrationoffsetPhi := c.CalibrationoffsetPhi
 	for _, phase := range MainPhases {
-		degrees := calibrationPhase[phase]
+		degrees := calibrationoffsetPhi[phase]
 		value, limited := PhaseCalibrationRegister(degrees, c.PowerFrequency)
 		if applied, ok := appliedPhaseCalibration[phase]; ok && applied == value {
 			continue
 		}
 		if limited {
-			log.Warnf("calibrationphase_%s = %g is beyond the range of the ADE7878, using %#x", phase.PhaseNumber(), degrees, value)
+			log.Warnf("calibrationoffsetPhi_%s = %g is beyond the range of the ADE7878, using %#x", phase.PhaseNumber(), degrees, value)
 		}
 		if err := WriteRegister(d, phaseCalibrationRegisters[phase], byte(value>>8), byte(value)); err != nil {
 			log.Errorf("writing %s: %v", phaseCalibrationRegisters[phase], err)

@@ -46,12 +46,12 @@ func TestCalibrationFactorDefaultsToOne(t *testing.T) {
 	}
 }
 
-func TestReadCalibrationPhases(t *testing.T) {
-	f, err := ini.Load([]byte("[device]\ncalibrationphase_1 = -1.25\ncalibrationphase_3 = 0.3\n"))
+func TestReadCalibrationoffsetPhi(t *testing.T) {
+	f, err := ini.Load([]byte("[device]\ncalibrationoffsetPhi_1 = -1.25\ncalibrationoffsetPhi_3 = 0.3\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := readCalibrationPhases(f.Section("device"), models.PhaseA, models.PhaseB, models.PhaseC)
+	got := readCalibrationoffsetPhi(f.Section("device"), models.PhaseA, models.PhaseB, models.PhaseC)
 	want := map[models.SmartPiPhase]float64{models.PhaseA: -1.25, models.PhaseB: 0, models.PhaseC: 0.3}
 	for phase, w := range want {
 		if got[phase] != w {

@@ -157,7 +157,7 @@ func pollSmartPi(acConfig *config.SmartPiACConfig, config *config.SmartPiConfig,
 
 		startTime := time.Now()
 
-		// A changed calibrationphase_n (reload of /etc/smartpiAC) is written
+		// A changed calibrationoffsetPhi_n (reload of /etc/smartpiAC) is written
 		// into the ADE7878 here, in the goroutine that owns the device.
 		smartpiacDevice.ApplyPhaseCalibration(device, acConfig)
 
