@@ -4,15 +4,31 @@ package smartpiacConnectivity
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/nDenerserve/SmartPi/models"
 	"github.com/nDenerserve/SmartPi/smartpi/config"
+	"github.com/nDenerserve/SmartPi/smartpi/network"
 	log "github.com/sirupsen/logrus"
 
 	smartpiacDevice "github.com/nDenerserve/SmartPi/smartpiac/device"
 )
+
+// mqttClientID returns the MQTT client ID of this device: "SmartPi-" followed by
+// the device MAC address without colons, e.g. SmartPi-b827eb123456. With 20
+// characters it stays below the 23 characters every MQTT 3.1.1 broker has to
+// accept, and it differs between devices even if they share the same name or
+// MQTT user. If no MAC address is found, "SmartPi-" + fallback is used as before.
+func mqttClientID(fallback string) string {
+	mac := strings.ReplaceAll(network.GetDeviceMacAddr(), ":", "")
+	if mac == "" {
+		log.Warnf("No MAC address found for the MQTT client ID, using SmartPi-%s", fallback)
+		return "SmartPi-" + fallback
+	}
+	return "SmartPi-" + mac
+}
 
 // NewMQTTClient connects to the local MQTT broker. A failed connection is only
 // logged, because the client reconnects on its own and the publish functions
@@ -21,7 +37,9 @@ func NewMQTTClient(c *config.SmartPiConfig) (mqttclient mqtt.Client) {
 	log.Debugf("Connecting to MQTT broker at %s", (c.MQTTbroker + ":" + c.MQTTbrokerport))
 	//create a MQTTClientOptions struct setting the broker address, clientid, user and password
 	opts := mqtt.NewClientOptions().AddBroker(c.MQTTbrokerscheme + c.MQTTbroker + ":" + c.MQTTbrokerport)
-	opts.SetClientID("SmartPi-" + c.Name)
+	clientID := mqttClientID(c.Name)
+	log.Infof("MQTT client ID: %s", clientID)
+	opts.SetClientID(clientID)
 	opts.SetUsername(c.MQTTuser)
 	opts.SetPassword(c.MQTTpass)
 	opts.SetAutoReconnect(true)
@@ -130,7 +148,9 @@ func NewSmartPicloudMQTTClient(c *config.SmartPiConfig) (mqttclient mqtt.Client)
 	log.Debugf("Connecting to SmartPiMQTT broker at %s", (c.SmartpicloudMQTTbroker + ":" + c.SmartpicloudMQTTbrokerport))
 	//create a MQTTClientOptions struct setting the broker address, clientid, user and password
 	opts := mqtt.NewClientOptions().AddBroker(c.SmartpicloudMQTTbrokerscheme + c.SmartpicloudMQTTbroker + ":" + c.SmartpicloudMQTTbrokerport)
-	opts.SetClientID("SmartPi-" + c.SmartpicloudUsername)
+	clientID := mqttClientID(c.SmartpicloudUsername)
+	log.Infof("SmartPicloud MQTT client ID: %s", clientID)
+	opts.SetClientID(clientID)
 	opts.SetUsername(c.SmartpicloudMQTTuser)
 	opts.SetPassword(c.SmartpicloudMQTTpass)
 	opts.SetAutoReconnect(true)
