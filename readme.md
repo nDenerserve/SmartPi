@@ -450,3 +450,9 @@ Or you can add it later via webgui:
  * settings "Module" tab: calibration assistant for the 0-10V output module - per output set 1 V and 9 V, enter the measured voltages, gain/offset are fitted (from the DAC codes actually set, so recalibrating over an existing calibration works) and stored; delete calibration, all outputs to 0 V
  * I2C scan: 0x60-0x63 is reported as MCP4725/MCP4728 (4-20mA or 0-10V output), 0x64-0x67 as MCP4728
  * fixed the update upload: every uploaded .deb stayed behind as a ~40 MB multipart temp file in /tmp (a 200 MB tmpfs on Raspberry Pi OS) until /tmp was full and uploads failed with "too large or malformed"; the upload is now streamed straight into the staging directory
+
+ ### 12/04/26
+ * added `calibrationfactorP_1..3` to /etc/smartpiAC: scales the active power (and with it the power factor and the energy) on top of `calibrationfactorI` x `calibrationfactorU`, e.g. for the phase error of the CT, which lowers the active power without showing in the RMS current and voltage; apparent and reactive power still follow `calibrationfactorI` x `calibrationfactorU` only
+ * added `calibrationfactorE_1..3` to /etc/smartpiAC: scales the energy - the consumption, production and balanced counters integrated from the active power and the energy register - on top of the calibrated active power, e.g. to match the counters of a billing meter
+ * both default to 1, so existing installations measure as before; a calibration factor (I, U, P or E) that is not a positive number now falls back to 1 with a warning instead of zeroing the readings
+ * the calibration factors are read into new maps that are assigned at once, so the reload of /etc/smartpiAC while measuring no longer scales a sample by 0

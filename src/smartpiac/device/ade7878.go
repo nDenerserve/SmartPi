@@ -573,14 +573,28 @@ func ReadVoltage(d *i2c.Device, c *config.SmartPiACConfig, phase models.SmartPiP
 
 // powerCalibrationFactor returns the factor by which the power and energy
 // registers must be scaled so that they match the calibrated current and
-// voltage (P = U * I). The voltage factor only applies if the voltage is
-// actually measured.
+// voltage (S = U * I). The voltage factor only applies if the voltage is
+// actually measured. Active power and energy get CalibrationfactorP (and
+// CalibrationfactorE) on top, see activePowerCalibrationFactor.
 func powerCalibrationFactor(c *config.SmartPiACConfig, phase models.SmartPiPhase) float64 {
 	factor := c.CalibrationfactorI[phase]
 	if c.MeasureVoltage[phase] {
 		factor *= c.CalibrationfactorU[phase]
 	}
 	return factor
+}
+
+// activePowerCalibrationFactor returns the factor for the active power: that
+// of the RMS values times CalibrationfactorP. Apparent and reactive power are
+// not scaled by CalibrationfactorP, so it shows in the power factor as well.
+func activePowerCalibrationFactor(c *config.SmartPiACConfig, phase models.SmartPiPhase) float64 {
+	return powerCalibrationFactor(c, phase) * config.CalibrationFactor(c.CalibrationfactorP, phase)
+}
+
+// EnergyCalibrationFactor returns the factor by which the energy derived from
+// the (already calibrated) active power is scaled, i.e. CalibrationfactorE.
+func EnergyCalibrationFactor(c *config.SmartPiACConfig, phase models.SmartPiPhase) float64 {
+	return config.CalibrationFactor(c.CalibrationfactorE, phase)
 }
 
 func ReadActiveWatts(d *i2c.Device, c *config.SmartPiACConfig, phase models.SmartPiPhase) (watts float64) {
@@ -600,7 +614,7 @@ func ReadActiveWatts(d *i2c.Device, c *config.SmartPiACConfig, phase models.Smar
 
 	outcome := float64(DeviceFetchInt(d, 4, command))
 	if c.MeasureCurrent[phase] && ctOK {
-		watts = outcome * calibrationCurveFactorCurrent * powerCalibrationFactor(c, phase) * CTTypes[c.CTType[phase]].PowerCorrectionFactor / pcf
+		watts = outcome * calibrationCurveFactorCurrent * activePowerCalibrationFactor(c, phase) * CTTypes[c.CTType[phase]].PowerCorrectionFactor / pcf
 	} else {
 		watts = 0.0
 	}
@@ -656,7 +670,7 @@ func ReadActiveEnergy(d *i2c.Device, c *config.SmartPiACConfig, phase models.Sma
 		return 0
 	}
 
-	energy = outcome * calibrationCurveFactorCurrent * calibrationCurveFactorPower * powerCalibrationFactor(c, phase) / pcf
+	energy = outcome * calibrationCurveFactorCurrent * calibrationCurveFactorPower * activePowerCalibrationFactor(c, phase) * EnergyCalibrationFactor(c, phase) / pcf
 
 	// if c.CurrentDirection[phase] {
 	// 	watts *= -1
