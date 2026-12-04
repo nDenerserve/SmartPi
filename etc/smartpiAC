@@ -39,6 +39,9 @@ calibrationfactorP_3       = 1
 calibrationfactorE_1       = 1
 calibrationfactorE_2       = 1
 calibrationfactorE_3       = 1
+calibrationphase_1         = 0
+calibrationphase_2         = 0
+calibrationphase_3         = 0
 
 [gui]
 gui_max_current_1 = 100

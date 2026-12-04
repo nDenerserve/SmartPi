@@ -157,6 +157,10 @@ func pollSmartPi(acConfig *config.SmartPiACConfig, config *config.SmartPiConfig,
 
 		startTime := time.Now()
 
+		// A changed calibrationphase_n (reload of /etc/smartpiAC) is written
+		// into the ADE7878 here, in the goroutine that owns the device.
+		smartpiacDevice.ApplyPhaseCalibration(device, acConfig)
+
 		// Update readouts and the accumlator.
 		// The neutral conductor only carries a current reading, all other
 		// quantities are read per main phase.

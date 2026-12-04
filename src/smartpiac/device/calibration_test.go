@@ -54,3 +54,25 @@ func TestPowerCalibrationWithoutNewFactors(t *testing.T) {
 		t.Errorf("energy: got %v, want 1", got)
 	}
 }
+
+func TestPhaseCalibrationRegister(t *testing.T) {
+	for _, c := range []struct {
+		degrees, frequency float64
+		want               uint16
+		limited            bool
+	}{
+		{0, 50, 0, false},
+		{-1, 50, 57, false},          // data sheet example: 1 degree lead at 50 Hz
+		{-1, 60, 47, false},          // 1/0.0211 = 47.4
+		{-6.732, 50, 383, false},     // end of the range
+		{-10, 50, 383, true},         // limited
+		{0.5, 50, 512 + 28, false},   // lag: 0.5/0.017578 = 28.4
+		{1.107, 50, 512 + 63, false}, // end of the range
+		{3, 50, 512 + 63, true},      // limited
+	} {
+		got, limited := PhaseCalibrationRegister(c.degrees, c.frequency)
+		if got != c.want || limited != c.limited {
+			t.Errorf("%g degrees at %g Hz: got %d (limited %v), want %d (limited %v)", c.degrees, c.frequency, got, limited, c.want, c.limited)
+		}
+	}
+}
