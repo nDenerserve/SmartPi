@@ -611,10 +611,24 @@ func ReadCurrent(d *i2c.Device, c *config.SmartPiACConfig, phase models.SmartPiP
 		// 	calibrationCurveFactorCurrent = 1.0
 		// }
 		current = current * calibrationCurveFactorCurrent
+		current = CurrentOffsetCorrection(current, c.CalibrationoffsetI[phase])
 	} else {
 		current = 0.0
 	}
 	return current
+}
+
+// CurrentOffsetCorrection removes the RMS offset (CalibrationoffsetI) from a
+// current: noise adds to the current in quadrature, so the current is
+// sqrt(current^2 - offset^2), and 0 if it is not above the offset.
+func CurrentOffsetCorrection(current, offset float64) float64 {
+	if !(offset > 0) {
+		return current
+	}
+	if current <= offset {
+		return 0
+	}
+	return math.Sqrt(current*current - offset*offset)
 }
 
 func ReadVoltage(d *i2c.Device, c *config.SmartPiACConfig, phase models.SmartPiPhase) (voltage float64, measureVoltage bool) {

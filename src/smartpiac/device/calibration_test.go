@@ -1,6 +1,7 @@
 package smartpiacDevice
 
 import (
+	"math"
 	"testing"
 
 	"github.com/nDenerserve/SmartPi/models"
@@ -52,6 +53,21 @@ func TestPowerCalibrationWithoutNewFactors(t *testing.T) {
 	}
 	if got := EnergyCalibrationFactor(c, a); got != 1 {
 		t.Errorf("energy: got %v, want 1", got)
+	}
+}
+
+func TestCurrentOffsetCorrection(t *testing.T) {
+	for _, c := range []struct{ current, offset, want float64 }{
+		{1.0, 0, 1.0},                         // no offset configured
+		{1.0, -0.1, 1.0},                      // negative offsets are ignored
+		{1.0, 0.14, math.Sqrt(1 - 0.0196)},    // 0.99015: -1 %
+		{10.0, 0.14, math.Sqrt(100 - 0.0196)}, // 9.99902: negligible at higher currents
+		{0.1, 0.14, 0},                        // noise only
+		{0.14, 0.14, 0},
+	} {
+		if got := CurrentOffsetCorrection(c.current, c.offset); !near(got, c.want) {
+			t.Errorf("%g A with offset %g A: got %v, want %v", c.current, c.offset, got, c.want)
+		}
 	}
 }
 
