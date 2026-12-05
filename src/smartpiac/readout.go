@@ -128,10 +128,10 @@ func pollSmartPi(acConfig *config.SmartPiACConfig, config *config.SmartPiConfig,
 	// the condensed readout is published. Both sinks keep their own aggregator
 	// and their own window, so they can be throttled independently - typically
 	// the cloud connection is published less often than the local broker.
+	// A window ends with the sample that completes the interval, see
+	// ReadoutAggregator.WindowComplete.
 	mqttAggregator := models.NewReadoutAggregator()
 	smartpicloudAggregator := models.NewReadoutAggregator()
-	mqttWindowStart := time.Now()
-	smartpicloudWindowStart := mqttWindowStart
 
 	tick := time.Tick(time.Duration(1000/acConfig.Samplerate) * time.Millisecond)
 
@@ -202,11 +202,10 @@ func pollSmartPi(acConfig *config.SmartPiACConfig, config *config.SmartPiConfig,
 					smartpiacConnectivity.PublishMQTTReadouts(config, mqttclient, &readouts, wattHourBalanced)
 				} else {
 					mqttAggregator.Add(&readouts, wattHourBalanced)
-					if time.Since(mqttWindowStart) >= time.Duration(config.MQTTinterval)*time.Second {
+					if mqttAggregator.WindowComplete(config.MQTTinterval, acConfig.Samplerate) {
 						aggregatedReadouts, aggregatedWattHourBalanced := mqttAggregator.Snapshot()
 						smartpiacConnectivity.PublishMQTTReadouts(config, mqttclient, &aggregatedReadouts, aggregatedWattHourBalanced)
 						mqttAggregator.Reset()
-						mqttWindowStart = time.Now()
 					}
 				}
 			}
@@ -216,11 +215,10 @@ func pollSmartPi(acConfig *config.SmartPiACConfig, config *config.SmartPiConfig,
 					smartpiacConnectivity.PublishSmartPicloudMQTTReadouts(config, smartpicloudMQTTclient, &readouts, wattHourBalanced)
 				} else {
 					smartpicloudAggregator.Add(&readouts, wattHourBalanced)
-					if time.Since(smartpicloudWindowStart) >= time.Duration(config.SmartpicloudMQTTinterval)*time.Second {
+					if smartpicloudAggregator.WindowComplete(config.SmartpicloudMQTTinterval, acConfig.Samplerate) {
 						aggregatedReadouts, aggregatedWattHourBalanced := smartpicloudAggregator.Snapshot()
 						smartpiacConnectivity.PublishSmartPicloudMQTTReadouts(config, smartpicloudMQTTclient, &aggregatedReadouts, aggregatedWattHourBalanced)
 						smartpicloudAggregator.Reset()
-						smartpicloudWindowStart = time.Now()
 					}
 				}
 			}
