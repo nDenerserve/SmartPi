@@ -202,6 +202,72 @@ func WriteRegister(d *i2c.Device, register string, data ...byte) (err error) {
 	return d.Write(append(ADE7878REG[register], data...))
 }
 
+// Limits of the xPHCAL registers (ADE7878 data sheet, Phase Compensation):
+// up to 383 LSBs delay of the current (current leads the voltage) or up to 63
+// LSBs delay of the voltage (current lags), one LSB is 1/1.024 MHz.
+const (
+	phaseCalibrationMaxLead = 383
+	phaseCalibrationMaxLag  = 63
+)
+
+var phaseCalibrationRegisters = map[models.SmartPiPhase]string{
+	models.PhaseA: "APHCAL",
+	models.PhaseB: "BPHCAL",
+	models.PhaseC: "CPHCAL",
+}
+
+// PhaseCalibrationRegister converts the phase error of a current transformer
+// (degrees, voltage as reference, negative if the current leads) into the
+// value of the xPHCAL register (data sheet, equation 8): the number of LSBs
+// for a lead, 512 plus the number of LSBs for a lag. An error beyond the
+// range of the register (-6.732 to +1.107 degrees at 50 Hz) is limited to it,
+// limited reports that.
+func PhaseCalibrationRegister(degrees, frequency float64) (value uint16, limited bool) {
+	resolution := 360.0 * frequency / ade7878PhaseCalibrationClock
+	lsb := math.Round(math.Abs(degrees) / resolution)
+	if degrees <= 0 {
+		if lsb > phaseCalibrationMaxLead {
+			return phaseCalibrationMaxLead, true
+		}
+		return uint16(lsb), false
+	}
+	if lsb > phaseCalibrationMaxLag {
+		return 512 + phaseCalibrationMaxLag, true
+	}
+	return 512 + uint16(lsb), false
+}
+
+// ade7878PhaseCalibrationClock is the clock of the phase compensation.
+const ade7878PhaseCalibrationClock = 1.024e6
+
+// appliedPhaseCalibration holds the xPHCAL values last written per phase.
+var appliedPhaseCalibration = map[models.SmartPiPhase]uint16{}
+
+// ApplyPhaseCalibration writes CalibrationoffsetPhi into the xPHCAL registers if
+// it changed since the last call, so that a reload of /etc/smartpiAC takes
+// effect while measuring. xPHCAL is not part of the write protected DSP RAM
+// and can be written while the DSP runs. Call it from the goroutine that reads
+// the device.
+func ApplyPhaseCalibration(d *i2c.Device, c *config.SmartPiACConfig) {
+	calibrationoffsetPhi := c.CalibrationoffsetPhi
+	for _, phase := range MainPhases {
+		degrees := calibrationoffsetPhi[phase]
+		value, limited := PhaseCalibrationRegister(degrees, c.PowerFrequency)
+		if applied, ok := appliedPhaseCalibration[phase]; ok && applied == value {
+			continue
+		}
+		if limited {
+			log.Warnf("calibrationoffsetPhi_%s = %g is beyond the range of the ADE7878, using %#x", phase.PhaseNumber(), degrees, value)
+		}
+		if err := WriteRegister(d, phaseCalibrationRegisters[phase], byte(value>>8), byte(value)); err != nil {
+			log.Errorf("writing %s: %v", phaseCalibrationRegisters[phase], err)
+			continue
+		}
+		appliedPhaseCalibration[phase] = value
+		log.Infof("phase calibration %s: %g degrees, %s = %#x", phase, degrees, phaseCalibrationRegisters[phase], value)
+	}
+}
+
 func InitADE7878(c *config.SmartPiACConfig) (*i2c.Device, error) {
 
 	// **** Opening and closing the i2c fixes an error that incorrect values are displayed on pahse 2 and 3 when the program is restarted.
@@ -292,6 +358,10 @@ func InitADE7878(c *config.SmartPiACConfig) (*i2c.Device, error) {
 	if err != nil {
 		panic(err)
 	}
+
+	// 0xE614-0xE616 (xPHCAL-REGISTERS), phase error of the CTs
+	appliedPhaseCalibration = map[models.SmartPiPhase]uint16{}
+	ApplyPhaseCalibration(d, c)
 
 	//0x43AB (WTHR1-REGISTER)
 	err = WriteRegister(d, "WTHR1", 0x00, 0x00, 0x00, 0x17)
@@ -541,10 +611,24 @@ func ReadCurrent(d *i2c.Device, c *config.SmartPiACConfig, phase models.SmartPiP
 		// 	calibrationCurveFactorCurrent = 1.0
 		// }
 		current = current * calibrationCurveFactorCurrent
+		current = CurrentOffsetCorrection(current, c.CalibrationoffsetI[phase])
 	} else {
 		current = 0.0
 	}
 	return current
+}
+
+// CurrentOffsetCorrection removes the RMS offset (CalibrationoffsetI) from a
+// current: noise adds to the current in quadrature, so the current is
+// sqrt(current^2 - offset^2), and 0 if it is not above the offset.
+func CurrentOffsetCorrection(current, offset float64) float64 {
+	if !(offset > 0) {
+		return current
+	}
+	if current <= offset {
+		return 0
+	}
+	return math.Sqrt(current*current - offset*offset)
 }
 
 func ReadVoltage(d *i2c.Device, c *config.SmartPiACConfig, phase models.SmartPiPhase) (voltage float64, measureVoltage bool) {
@@ -573,14 +657,28 @@ func ReadVoltage(d *i2c.Device, c *config.SmartPiACConfig, phase models.SmartPiP
 
 // powerCalibrationFactor returns the factor by which the power and energy
 // registers must be scaled so that they match the calibrated current and
-// voltage (P = U * I). The voltage factor only applies if the voltage is
-// actually measured.
+// voltage (S = U * I). The voltage factor only applies if the voltage is
+// actually measured. Active power and energy get CalibrationfactorP (and
+// CalibrationfactorE) on top, see activePowerCalibrationFactor.
 func powerCalibrationFactor(c *config.SmartPiACConfig, phase models.SmartPiPhase) float64 {
 	factor := c.CalibrationfactorI[phase]
 	if c.MeasureVoltage[phase] {
 		factor *= c.CalibrationfactorU[phase]
 	}
 	return factor
+}
+
+// activePowerCalibrationFactor returns the factor for the active power: that
+// of the RMS values times CalibrationfactorP. Apparent and reactive power are
+// not scaled by CalibrationfactorP, so it shows in the power factor as well.
+func activePowerCalibrationFactor(c *config.SmartPiACConfig, phase models.SmartPiPhase) float64 {
+	return powerCalibrationFactor(c, phase) * config.CalibrationFactor(c.CalibrationfactorP, phase)
+}
+
+// EnergyCalibrationFactor returns the factor by which the energy derived from
+// the (already calibrated) active power is scaled, i.e. CalibrationfactorE.
+func EnergyCalibrationFactor(c *config.SmartPiACConfig, phase models.SmartPiPhase) float64 {
+	return config.CalibrationFactor(c.CalibrationfactorE, phase)
 }
 
 func ReadActiveWatts(d *i2c.Device, c *config.SmartPiACConfig, phase models.SmartPiPhase) (watts float64) {
@@ -600,7 +698,7 @@ func ReadActiveWatts(d *i2c.Device, c *config.SmartPiACConfig, phase models.Smar
 
 	outcome := float64(DeviceFetchInt(d, 4, command))
 	if c.MeasureCurrent[phase] && ctOK {
-		watts = outcome * calibrationCurveFactorCurrent * powerCalibrationFactor(c, phase) * CTTypes[c.CTType[phase]].PowerCorrectionFactor / pcf
+		watts = outcome * calibrationCurveFactorCurrent * activePowerCalibrationFactor(c, phase) * CTTypes[c.CTType[phase]].PowerCorrectionFactor / pcf
 	} else {
 		watts = 0.0
 	}
@@ -656,7 +754,7 @@ func ReadActiveEnergy(d *i2c.Device, c *config.SmartPiACConfig, phase models.Sma
 		return 0
 	}
 
-	energy = outcome * calibrationCurveFactorCurrent * calibrationCurveFactorPower * powerCalibrationFactor(c, phase) / pcf
+	energy = outcome * calibrationCurveFactorCurrent * calibrationCurveFactorPower * activePowerCalibrationFactor(c, phase) * EnergyCalibrationFactor(c, phase) / pcf
 
 	// if c.CurrentDirection[phase] {
 	// 	watts *= -1
