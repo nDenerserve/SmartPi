@@ -64,6 +64,20 @@ func (a *ReadoutAggregator) Samples() int {
 	return a.samples
 }
 
+// WindowComplete reports whether the window holds the samples of interval
+// seconds at samplerate samples per second, i.e. whether the sample just added
+// completes it.
+//
+// The window is measured in samples rather than in wall-clock time. A clock
+// restarted after publishing lags the sample clock by the time the readout and
+// the publication took, so the check at the last sample of a window always fell
+// short and the window closed one sample late: an interval of 60 s published
+// every 61 s, an interval of 2 s every 3 s. Counting samples also matches the
+// energy values, which are derived per sample as well.
+func (a *ReadoutAggregator) WindowComplete(interval int, samplerate int) bool {
+	return a.samples >= interval*samplerate
+}
+
 // Add feeds one sample together with its balanced energy into the aggregator.
 // Only the phases actually present in the readout are touched, so a phase that
 // is not measured never contributes to the average of another one.
