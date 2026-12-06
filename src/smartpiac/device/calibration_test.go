@@ -92,3 +92,77 @@ func TestPhaseCalibrationRegister(t *testing.T) {
 		}
 	}
 }
+
+func TestPowerOffsetRegister(t *testing.T) {
+	const wpl = 0.019413 // watts per LSB of xWATT, YHDC_SCT013 without calibration
+	for _, c := range []struct {
+		watts, wattsPerLSB float64
+		want               int32
+		limited            bool
+	}{
+		{0, wpl, 0, false},
+		{2.2, wpl, 1813, false},   // 2.2 / 0.019413 * 16 = 1813.2
+		{-1.5, wpl, -1236, false}, // -1.5 / 0.019413 * 16 = -1236.3
+		{2.2, -wpl, -1813, false}, // CurrentDirection inverts the phase
+		{2.2, 0, 0, false},        // phase does not measure power
+		{1e6, wpl, powerOffsetMax, true},
+		{-1e6, wpl, powerOffsetMin, true},
+	} {
+		got, limited := PowerOffsetRegister(c.watts, c.wattsPerLSB)
+		if got != c.want || limited != c.limited {
+			t.Errorf("%g W at %g W/LSB: got %d (limited %v), want %d (limited %v)", c.watts, c.wattsPerLSB, got, limited, c.want, c.limited)
+		}
+	}
+}
+
+func TestZPSE(t *testing.T) {
+	for _, c := range []struct {
+		value int32
+		want  []byte
+	}{
+		{0, []byte{0, 0, 0, 0}},
+		{1813, []byte{0x00, 0x00, 0x07, 0x15}},
+		{-1, []byte{0x0F, 0xFF, 0xFF, 0xFF}},
+		{powerOffsetMax, []byte{0x00, 0x7F, 0xFF, 0xFF}},
+		{powerOffsetMin, []byte{0x0F, 0x80, 0x00, 0x00}},
+	} {
+		got := zpse(c.value)
+		if string(got) != string(c.want) {
+			t.Errorf("zpse(%d) = % x, want % x", c.value, got, c.want)
+		}
+		raw := int64(uint32(got[0])<<24 | uint32(got[1])<<16 | uint32(got[2])<<8 | uint32(got[3]))
+		if back := unzpse(raw); back != c.value {
+			t.Errorf("unzpse(zpse(%d)) = %d", c.value, back)
+		}
+	}
+}
+
+func TestActiveWattsPerLSB(t *testing.T) {
+	var a models.SmartPiPhase = models.PhaseA
+	c := calibrationConfig(true)
+	c.MeasureCurrent = map[models.SmartPiPhase]bool{a: true}
+	c.CTType = map[models.SmartPiPhase]string{a: "YHDC_SCT013"}
+	c.CurrentDirection = map[models.SmartPiPhase]bool{}
+	want := 0.99 * 1.005 * 1.02 * CTTypes["YHDC_SCT013"].PowerCorrectionFactor
+	if got, ok := activeWattsPerLSB(c, a); !ok || math.Abs(got-want) > 1e-12 {
+		t.Errorf("got %v (ok %v), want %v", got, ok, want)
+	}
+	// the offset in watts holds after the factors: the register value times
+	// the watts of an xWATTOS LSB gives it back
+	value, _ := PowerOffsetRegister(2.2, want)
+	if back := float64(value) / powerOffsetLSBsPerWattLSB * want; math.Abs(back-2.2) > want/powerOffsetLSBsPerWattLSB {
+		t.Errorf("2.2 W -> %d -> %v W", value, back)
+	}
+	c.CurrentDirection[a] = true
+	if got, _ := activeWattsPerLSB(c, a); math.Abs(got+want) > 1e-12 {
+		t.Errorf("inverted: got %v, want %v", got, -want)
+	}
+	c.MeasureCurrent[a] = false
+	if _, ok := activeWattsPerLSB(c, a); ok {
+		t.Errorf("no current measured: ok")
+	}
+	c.CalibrationoffsetP = map[models.SmartPiPhase]float64{a: 2.2}
+	if watts, value, _ := powerOffset(c, a); watts != 0 || value != 0 {
+		t.Errorf("no current measured: got %v W, %d", watts, value)
+	}
+}

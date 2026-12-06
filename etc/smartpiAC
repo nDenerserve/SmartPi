@@ -46,6 +46,9 @@ calibrationoffsetI_1       = 0
 calibrationoffsetI_2       = 0
 calibrationoffsetI_3       = 0
 calibrationoffsetI_4       = 0
+calibrationoffsetP_1       = 0
+calibrationoffsetP_2       = 0
+calibrationoffsetP_3       = 0
 
 [gui]
 gui_max_current_1 = 100

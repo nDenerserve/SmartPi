@@ -81,6 +81,13 @@ type SmartPiACConfig struct {
 	// sqrt(I^2 - offset^2) after CalibrationfactorI, 0 below the offset.
 	// Power and energy come from the power registers and are not affected.
 	CalibrationoffsetI map[models.SmartPiPhase]float64
+	// CalibrationoffsetP is the offset of the active power in watts, added to
+	// the active power of the phase: positive if the SmartPi reads too low,
+	// by the same amount at every load and in both directions of the power
+	// flow (crosstalk between the channels causes such an offset). The ADE7878
+	// adds it in the xWATTOS registers, so the energy register and with it the
+	// counters include it as well.
+	CalibrationoffsetP map[models.SmartPiPhase]float64
 
 	// [GUI]
 	GUIMaxCurrent map[models.SmartPiPhase]int
@@ -163,6 +170,7 @@ func (p *SmartPiACConfig) ReadParameterFromFile() {
 	p.CalibrationfactorE = readCalibrationFactors(accfg.Section("device"), "calibrationfactorE_", models.PhaseA, models.PhaseB, models.PhaseC)
 	p.CalibrationoffsetPhi = readCalibrationoffsetPhi(accfg.Section("device"), models.PhaseA, models.PhaseB, models.PhaseC)
 	p.CalibrationoffsetI = readCalibrationoffsetI(accfg.Section("device"), models.PhaseA, models.PhaseB, models.PhaseC, models.PhaseN)
+	p.CalibrationoffsetP = readCalibrationoffsetP(accfg.Section("device"), models.PhaseA, models.PhaseB, models.PhaseC)
 
 	// [GUI]
 	p.GUIMaxCurrent = make(map[models.SmartPiPhase]int)
@@ -242,6 +250,7 @@ func (p *SmartPiACConfig) SaveParameterToFile() {
 		_, acerr = accfg.Section("device").NewKey("calibrationfactorP_"+phase.PhaseNumber(), strconv.FormatFloat(CalibrationFactor(p.CalibrationfactorP, phase), 'f', -1, 64))
 		_, acerr = accfg.Section("device").NewKey("calibrationfactorE_"+phase.PhaseNumber(), strconv.FormatFloat(CalibrationFactor(p.CalibrationfactorE, phase), 'f', -1, 64))
 		_, acerr = accfg.Section("device").NewKey("calibrationoffsetPhi_"+phase.PhaseNumber(), strconv.FormatFloat(p.CalibrationoffsetPhi[phase], 'f', -1, 64))
+		_, acerr = accfg.Section("device").NewKey("calibrationoffsetP_"+phase.PhaseNumber(), strconv.FormatFloat(p.CalibrationoffsetP[phase], 'f', -1, 64))
 	}
 	for _, phase := range []models.SmartPiPhase{models.PhaseA, models.PhaseB, models.PhaseC, models.PhaseN} {
 		_, acerr = accfg.Section("device").NewKey("calibrationoffsetI_"+phase.PhaseNumber(), strconv.FormatFloat(p.CalibrationoffsetI[phase], 'f', -1, 64))
@@ -311,6 +320,17 @@ func readCalibrationoffsetI(section *ini.Section, phases ...models.SmartPiPhase)
 		offsets[phase] = offset
 	}
 	return offsets
+}
+
+// readCalibrationoffsetP reads the offsets of the active power
+// "calibrationoffsetP_<n>" in watts of the given phases, 0 (no correction) if
+// missing.
+func readCalibrationoffsetP(section *ini.Section, phases ...models.SmartPiPhase) map[models.SmartPiPhase]float64 {
+	watts := make(map[models.SmartPiPhase]float64, len(phases))
+	for _, phase := range phases {
+		watts[phase] = section.Key("calibrationoffsetP_" + phase.PhaseNumber()).MustFloat64(0)
+	}
+	return watts
 }
 
 // CalibrationFactor returns the calibration factor of a phase, or 1 if the map

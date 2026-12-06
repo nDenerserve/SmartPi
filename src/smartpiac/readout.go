@@ -160,6 +160,9 @@ func pollSmartPi(acConfig *config.SmartPiACConfig, config *config.SmartPiConfig,
 		// A changed calibrationoffsetPhi_n (reload of /etc/smartpiAC) is written
 		// into the ADE7878 here, in the goroutine that owns the device.
 		smartpiacDevice.ApplyPhaseCalibration(device, acConfig)
+		// Likewise a changed calibrationoffsetP_n, or a changed factor that scales
+		// it, into the xWATTOS registers.
+		smartpiacDevice.ApplyPowerOffset(device, acConfig)
 
 		// Update readouts and the accumlator.
 		// The neutral conductor only carries a current reading, all other

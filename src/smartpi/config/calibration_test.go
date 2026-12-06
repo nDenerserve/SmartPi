@@ -73,3 +73,17 @@ func TestReadCalibrationoffsetPhi(t *testing.T) {
 		}
 	}
 }
+
+func TestReadCalibrationoffsetP(t *testing.T) {
+	f, err := ini.Load([]byte("[device]\ncalibrationoffsetP_1 = 2.2\ncalibrationoffsetP_3 = -0.8\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readCalibrationoffsetP(f.Section("device"), models.PhaseA, models.PhaseB, models.PhaseC)
+	want := map[models.SmartPiPhase]float64{models.PhaseA: 2.2, models.PhaseB: 0, models.PhaseC: -0.8}
+	for phase, w := range want {
+		if got[phase] != w {
+			t.Errorf("phase %v: got %v, want %v", phase, got[phase], w)
+		}
+	}
+}

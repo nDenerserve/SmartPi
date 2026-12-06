@@ -268,6 +268,163 @@ func ApplyPhaseCalibration(d *i2c.Device, c *config.SmartPiACConfig) {
 	}
 }
 
+var powerOffsetRegisters = map[models.SmartPiPhase]string{
+	models.PhaseA: "AWATTOS",
+	models.PhaseB: "BWATTOS",
+	models.PhaseC: "CWATTOS",
+}
+
+// The xWATTOS registers are added to the output of LPF2, whose full scale is
+// PMAX; the xWATT registers hold that output divided by 2^4 (data sheet,
+// Active Power Offset Calibration and equation 20). So one LSB of xWATT is 16
+// LSBs of xWATTOS. xWATTOS is a 24-bit signed register.
+const (
+	powerOffsetLSBsPerWattLSB = 16
+	powerOffsetMax            = 1<<23 - 1
+	powerOffsetMin            = -1 << 23
+)
+
+// activeWattsPerLSB returns the active power in watts that one LSB of the
+// xWATT register of the phase stands for, as ReadActiveWatts scales it
+// (negative if CurrentDirection inverts the phase). ok is false if the phase
+// does not measure power.
+func activeWattsPerLSB(c *config.SmartPiACConfig, phase models.SmartPiPhase) (watts float64, ok bool) {
+	pcf, ctOK := powerScaleFactor(c, phase)
+	if !c.MeasureCurrent[phase] || !ctOK {
+		return 0, false
+	}
+	watts = calibrationCurveFactorCurrent * calibrationCurveFactorPower * activePowerCalibrationFactor(c, phase) * CTTypes[c.CTType[phase]].PowerCorrectionFactor / pcf
+	if c.CurrentDirection[phase] {
+		watts *= -1
+	}
+	return watts, watts != 0
+}
+
+// PowerOffsetRegister converts an offset of the active power in watts into
+// the value of the xWATTOS register, given the watts of one LSB of xWATT
+// (activeWattsPerLSB). An offset beyond the range of the register is limited
+// to it, limited reports that.
+func PowerOffsetRegister(watts, wattsPerLSB float64) (value int32, limited bool) {
+	if watts == 0 || wattsPerLSB == 0 {
+		return 0, false
+	}
+	lsb := math.Round(watts / wattsPerLSB * powerOffsetLSBsPerWattLSB)
+	if lsb > powerOffsetMax {
+		return powerOffsetMax, true
+	}
+	if lsb < powerOffsetMin {
+		return powerOffsetMin, true
+	}
+	return int32(lsb), false
+}
+
+// zpse encodes a 24-bit signed register value for the serial port: 32 bits,
+// the four MSBs 0, sign extended to 28 bits (data sheet, 32 ZPSE).
+func zpse(value int32) []byte {
+	u := uint32(value) & 0x0FFFFFFF
+	return []byte{byte(u >> 24), byte(u >> 16), byte(u >> 8), byte(u)}
+}
+
+// unzpse decodes a 32 ZPSE register value read from the serial port.
+func unzpse(raw int64) int32 {
+	return int32(uint32(raw)<<4) >> 4
+}
+
+// powerOffset returns CalibrationoffsetP of the phase (0 if the phase does not
+// measure power) and the xWATTOS value for it.
+func powerOffset(c *config.SmartPiACConfig, phase models.SmartPiPhase) (watts float64, value int32, limited bool) {
+	wattsPerLSB, ok := activeWattsPerLSB(c, phase)
+	if ok {
+		watts = c.CalibrationoffsetP[phase]
+	}
+	value, limited = PowerOffsetRegister(watts, wattsPerLSB)
+	return watts, value, limited
+}
+
+// appliedPowerOffset holds the xWATTOS values last written per phase.
+var appliedPowerOffset = map[models.SmartPiPhase]int32{}
+
+// writePowerOffset writes the xWATTOS registers whose value (from
+// CalibrationoffsetP and the scale of the phase) changed since the last call.
+// The last register written is written twice more, so that it reaches the
+// RAM (data sheet: write the last register in the queue three times). The
+// write protection of the DSP data memory must be off. changed reports
+// whether a register was written.
+func writePowerOffset(d *i2c.Device, c *config.SmartPiACConfig) (changed bool) {
+	var last string
+	var lastValue int32
+	for _, phase := range MainPhases {
+		watts, value, limited := powerOffset(c, phase)
+		if applied, ok := appliedPowerOffset[phase]; ok && applied == value {
+			continue
+		}
+		if limited {
+			log.Warnf("calibrationoffsetP_%s = %g is beyond the range of the ADE7878, using %d", phase.PhaseNumber(), watts, value)
+		}
+		if err := WriteRegister(d, powerOffsetRegisters[phase], zpse(value)...); err != nil {
+			log.Errorf("writing %s: %v", powerOffsetRegisters[phase], err)
+			continue
+		}
+		appliedPowerOffset[phase] = value
+		last, lastValue, changed = powerOffsetRegisters[phase], value, true
+		log.Infof("power offset %s: %g W, %s = %d", phase, watts, powerOffsetRegisters[phase], value)
+	}
+	if changed {
+		for i := 0; i < 2; i++ {
+			if err := WriteRegister(d, last, zpse(lastValue)...); err != nil {
+				log.Errorf("writing %s: %v", last, err)
+			}
+		}
+	}
+	return changed
+}
+
+// ApplyPowerOffset writes CalibrationoffsetP into the xWATTOS registers if it
+// (or a calibration factor that scales it) changed since the last call, so
+// that a reload of /etc/smartpiAC takes effect while measuring. xWATTOS lies
+// in the write protected DSP data memory: the protection is lifted for the
+// write and set again afterwards; the DSP need not be stopped. The values are
+// read back and a mismatch is logged. Call it from the goroutine that reads
+// the device.
+func ApplyPowerOffset(d *i2c.Device, c *config.SmartPiACConfig) {
+	pending := false
+	for _, phase := range MainPhases {
+		_, value, _ := powerOffset(c, phase)
+		if applied, ok := appliedPowerOffset[phase]; !ok || applied != value {
+			pending = true
+		}
+	}
+	if !pending {
+		return
+	}
+	if err := setDataMemoryProtection(d, false); err != nil {
+		log.Errorf("lifting the write protection: %v", err)
+		return
+	}
+	writePowerOffset(d, c)
+	if err := setDataMemoryProtection(d, true); err != nil {
+		log.Errorf("setting the write protection: %v", err)
+	}
+	for _, phase := range MainPhases {
+		if got := unzpse(DeviceFetchInt(d, 4, ADE7878REG[powerOffsetRegisters[phase]])); got != appliedPowerOffset[phase] {
+			log.Errorf("%s reads %d, written %d", powerOffsetRegisters[phase], got, appliedPowerOffset[phase])
+		}
+	}
+}
+
+// setDataMemoryProtection sets or lifts the write protection of the DSP data
+// memory (0xAD to 0xE7FE, then 0x80 or 0x00 to 0xE7E3).
+func setDataMemoryProtection(d *i2c.Device, on bool) error {
+	if err := d.Write([]byte{0xE7, 0xFE, 0xAD}); err != nil {
+		return err
+	}
+	var value byte
+	if on {
+		value = 0x80
+	}
+	return d.Write([]byte{0xE7, 0xE3, value})
+}
+
 func InitADE7878(c *config.SmartPiACConfig) (*i2c.Device, error) {
 
 	// **** Opening and closing the i2c fixes an error that incorrect values are displayed on pahse 2 and 3 when the program is restarted.
@@ -469,6 +626,11 @@ func InitADE7878(c *config.SmartPiACConfig) (*i2c.Device, error) {
 	if err != nil {
 		panic(err)
 	}
+
+	// 0x4392, 0x4394, 0x4396 (xWATTOS-REGISTERS), offset of the active power,
+	// written last of the DSP data memory registers
+	appliedPowerOffset = map[models.SmartPiPhase]int32{}
+	writePowerOffset(d, c)
 
 	// 0xE7FE writeprotection
 	err = d.Write([]byte{0xE7, 0xFE, 0xAD})
