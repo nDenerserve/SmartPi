@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/fatih/structs v1.1.0
 	github.com/goburrow/serial v0.1.0
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/nDenerserve/RN2483 v0.0.0-20231123165121-2ab5d8f2030a
 	github.com/oleiade/reflections v1.1.0
 	github.com/prometheus/common v0.74.0
