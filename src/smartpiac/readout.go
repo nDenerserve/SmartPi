@@ -157,6 +157,10 @@ func pollSmartPi(acConfig *config.SmartPiACConfig, config *config.SmartPiConfig,
 
 		startTime := time.Now()
 
+		// A changed calibrationoffsetPhi_n (reload of /etc/smartpiAC) is written
+		// into the ADE7878 here, in the goroutine that owns the device.
+		smartpiacDevice.ApplyPhaseCalibration(device, acConfig)
+
 		// Update readouts and the accumlator.
 		// The neutral conductor only carries a current reading, all other
 		// quantities are read per main phase.
@@ -169,14 +173,17 @@ func pollSmartPi(acConfig *config.SmartPiACConfig, config *config.SmartPiConfig,
 			// into the watt hours accumulated during one sampling interval.
 			// Only the matching direction is written, the other one stays unset
 			// so that summing up the two never mixes both directions.
-			if readouts.ActiveWatts[p] >= 0 {
-				readouts.Energyconsumption[p] = math.Abs(readouts.ActiveWatts[p]) / (3600.0 * float64(acConfig.Samplerate))
+			// CalibrationfactorE scales the energy on top of the calibrated
+			// active power.
+			wattHour := readouts.ActiveWatts[p] * smartpiacDevice.EnergyCalibrationFactor(acConfig, p) / (3600.0 * float64(acConfig.Samplerate))
+			if wattHour >= 0 {
+				readouts.Energyconsumption[p] = math.Abs(wattHour)
 			} else {
-				readouts.Energyproduction[p] = math.Abs(readouts.ActiveWatts[p]) / (3600.0 * float64(acConfig.Samplerate))
+				readouts.Energyproduction[p] = math.Abs(wattHour)
 			}
 			// The balanced energy keeps its sign, so consumption on one phase
 			// and production on another cancel each other out.
-			wattHourBalanced += readouts.ActiveWatts[p] / (3600.0 * float64(acConfig.Samplerate))
+			wattHourBalanced += wattHour
 		}
 		// Feed the completed sample into the minute aggregator. This has to
 		// happen after the phase loop, because only then the readout carries the

@@ -33,6 +33,19 @@ calibrationfactorI_4       = 1
 calibrationfactorU_1       = 1
 calibrationfactorU_2       = 1
 calibrationfactorU_3       = 1
+calibrationfactorP_1       = 1
+calibrationfactorP_2       = 1
+calibrationfactorP_3       = 1
+calibrationfactorE_1       = 1
+calibrationfactorE_2       = 1
+calibrationfactorE_3       = 1
+calibrationoffsetPhi_1     = 0
+calibrationoffsetPhi_2     = 0
+calibrationoffsetPhi_3     = 0
+calibrationoffsetI_1       = 0
+calibrationoffsetI_2       = 0
+calibrationoffsetI_3       = 0
+calibrationoffsetI_4       = 0
 
 [gui]
 gui_max_current_1 = 100
